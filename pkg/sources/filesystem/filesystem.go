@@ -258,8 +258,8 @@ func (s *Source) scanDir(
 	if resumeAfter != "" && !strings.HasPrefix(resumeAfter, path+string(filepath.Separator)) && resumeAfter != path {
 		// Resume point is not in this subtree. Compare paths to determine if we
 		// should skip this directory (already scanned) or process it (already passed).
-		if path < resumeAfter {
-			// This directory comes before the resume point lexicographically,
+		if pathBeforeResume(rootPath, path, resumeAfter) {
+			// This directory comes before the resume point in traversal order,
 			// meaning it was already fully scanned. Skip it entirely.
 			return nil
 		}
@@ -342,6 +342,34 @@ func (s *Source) scanDir(
 	_ = workerPool.Wait() // [TODO] Handle errors
 
 	return nil
+}
+
+func pathBeforeResume(rootPath, path, resumeAfter string) bool {
+	pathParts, ok := relativePathParts(rootPath, path)
+	if !ok {
+		return path < resumeAfter
+	}
+
+	resumeParts, ok := relativePathParts(rootPath, resumeAfter)
+	if !ok {
+		return path < resumeAfter
+	}
+
+	for i := 0; i < len(pathParts) && i < len(resumeParts); i++ {
+		if pathParts[i] != resumeParts[i] {
+			return pathParts[i] < resumeParts[i]
+		}
+	}
+
+	return len(pathParts) < len(resumeParts)
+}
+
+func relativePathParts(rootPath, path string) ([]string, bool) {
+	rel, err := filepath.Rel(filepath.Clean(rootPath), filepath.Clean(path))
+	if err != nil || rel == "." || rel == "" || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return nil, false
+	}
+	return strings.Split(rel, string(filepath.Separator)), true
 }
 
 func (s *Source) scanFile(ctx trContext.Context, chunksChan chan *sources.Chunk, path string) error {

@@ -679,6 +679,45 @@ func TestResumptionWithNestedDirectories(t *testing.T) {
 	assert.Equal(t, 1, len(reporter.Chunks), "expected exactly 1 file to be scanned")
 }
 
+func TestResumptionDoesNotSkipSiblingWithPrefixName(t *testing.T) {
+	ctx := trContext.Background()
+
+	rootDir, err := os.MkdirTemp("", "trufflehog-resumption-prefix-test")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(rootDir) })
+
+	shortDir := filepath.Join(rootDir, "blue-team")
+	longDir := filepath.Join(rootDir, "blue-team-deprecated")
+	require.NoError(t, os.Mkdir(shortDir, 0755))
+	require.NoError(t, os.Mkdir(longDir, 0755))
+
+	shortFile := filepath.Join(shortDir, "project-notes.txt")
+	longFile := filepath.Join(longDir, "AWSCredentials.txt")
+	require.NoError(t, os.WriteFile(shortFile, []byte("project notes"), 0644))
+	require.NoError(t, os.WriteFile(longFile, []byte("aws credentials"), 0644))
+
+	conn, err := anypb.New(&sourcespb.Filesystem{})
+	require.NoError(t, err)
+
+	s := Source{}
+	err = s.Init(ctx, "test resumption prefix sibling", 0, 0, true, conn, 1)
+	require.NoError(t, err)
+
+	s.SetEncodedResumeInfoFor(rootDir, shortFile)
+
+	reporter := sourcestest.TestReporter{}
+	err = s.ChunkUnit(ctx, sources.CommonSourceUnit{ID: rootDir}, &reporter)
+	require.NoError(t, err)
+
+	var scannedFiles []string
+	for _, chunk := range reporter.Chunks {
+		scannedFiles = append(scannedFiles, chunk.SourceMetadata.GetFilesystem().GetFile())
+	}
+
+	assert.NotContains(t, scannedFiles, shortFile, "resume point itself should be skipped")
+	assert.Contains(t, scannedFiles, longFile, "sibling with prefix name should be scanned after the resume point")
+}
+
 func TestResumptionWithOutOfSubtreeResumePoint(t *testing.T) {
 	ctx := trContext.Background()
 
